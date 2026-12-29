@@ -9,22 +9,28 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
 import android.content.pm.PackageManager
-import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Process
 import android.os.UserHandle
+import android.provider.Settings
+import androidx.core.content.pm.ShortcutInfoCompat
+import androidx.core.content.pm.ShortcutManagerCompat
+import androidx.core.graphics.drawable.IconCompat
 import com.vivox.smarttidy.CleanLauncherActivity
 import com.vivox.smarttidy.DesktopFolderPopupActivity
-import com.vivox.smarttidy.R
 import com.vivox.smarttidy.widget.SmartDesktopWidgetProvider
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
@@ -42,7 +48,7 @@ enum class DesktopFolderCategory(
         shortName = "社交高频",
         emoji = "💬",
         colorHex = 0xFF10B981,
-        description = "微信(含分身)、QQ(含分身)、钉钉、企业微信、飞书、小红书、微博",
+        description = "微信(含分身)、QQ(含分身)、企业微信、Telegram、小红书、微博",
         sortOrder = 1
     ),
     FINANCE_PAY(
@@ -58,7 +64,7 @@ enum class DesktopFolderCategory(
         shortName = "办公与AI",
         emoji = "💼",
         colorHex = 0xFF4F46E5,
-        description = "WPS、腾讯会议、邮箱、网盘、浏览器与各类 AI 助手",
+        description = "WPS、腾讯会议、邮箱、网盘、浏览器与 DeepSeek/豆包/可灵等 AI",
         sortOrder = 3
     ),
     SHOPPING_LIFE(
@@ -110,11 +116,21 @@ enum class DesktopFolderCategory(
         sortOrder = 9
     );
 
+    val shortcutId: String
+        get() = "smart_folder_${name.lowercase(Locale.ROOT)}"
+
     companion object {
         fun fromNameOrDefault(name: String?): DesktopFolderCategory {
-            return entries.firstOrNull { it.name == name } ?: OTHER_LOW_FREQ
+            return entries.firstOrNull { it.name == name } ?: SOCIAL_IM
         }
     }
+}
+
+enum class PinFolderOutcome {
+    PINNED_SUCCESS,
+    UPDATED_EXISTING,
+    BLOCKED_BY_VIVO_SHORTCUT_PERMISSION,
+    UNSUPPORTED
 }
 
 data class InstalledAppItem(
@@ -131,6 +147,9 @@ data class InstalledAppItem(
     val uniqueKey: String
         get() = "${packageName}_u${userId}_c${if (isClone) 1 else 0}"
 
+    val cleanGridLabel: String
+        get() = label.removeSuffix(" · 分身Ⅱ").trim()
+
     val displayLabel: String
         get() = if (isClone && !label.contains("分身") && !label.contains("Ⅱ")) {
             "$label · 分身Ⅱ"
@@ -144,11 +163,6 @@ class DesktopOrganizerEngine(private val context: Context) {
     private val overridePrefs =
         context.getSharedPreferences("desktop_folder_overrides", Context.MODE_PRIVATE)
 
-    /**
-     * Scans all launchable apps on vivo X200 Ultra across both primary profile (User 0)
-     * and OriginOS App Clone profile (User 999 / Android 15 Clone Profile), automatically
-     * classifying every app into 9 clean functional desktop folders!
-     */
     suspend fun scanAndClassifyDesktopApps(): List<InstalledAppItem> = withContext(Dispatchers.IO) {
         val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
         val userManager = context.getSystemService(Context.USER_SERVICE) as? android.os.UserManager
@@ -205,7 +219,6 @@ class DesktopOrganizerEngine(private val context: Context) {
             }
         }
 
-        // Fallback if LauncherApps returned empty
         if (result.isEmpty()) {
             val mainIntent = Intent(Intent.ACTION_MAIN, null).addCategory(Intent.CATEGORY_LAUNCHER)
             val resolves = pm.queryIntentActivities(mainIntent, 0)
@@ -269,8 +282,185 @@ class DesktopOrganizerEngine(private val context: Context) {
     }
 
     /**
-     * Launches either a primary app (User 0) or an OriginOS cloned app (User 999 / Clone Profile) seamlessly!
+     * Renders a crisp OriginOS-style 2x2 Mini-App-Icon Folder Bitmap (192x192 ARGB_8888)
+     * so pinned desktop folders look like real OriginOS folders AND pass BBKLauncher2's bitmap icon validation!
      */
+    fun renderSmartFolderIconBitmap(
+        category: DesktopFolderCategory,
+        appsInFolder: List<InstalledAppItem>
+    ): Bitmap {
+        val size = 192
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        // Outer OriginOS squircle background tinted with category accent
+        val bgRect = RectF(8f, 8f, size - 8f, size - 8f)
+        paint.color = Color.parseColor("#F21E293B")
+        canvas.drawRoundRect(bgRect, 46f, 46f, paint)
+
+        // Subtle colored border ring
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 4f
+        paint.color = (category.colorHex.toInt() and 0x00FFFFFF) or (0xCC shl 24)
+        canvas.drawRoundRect(bgRect, 46f, 46f, paint)
+        paint.style = Paint.Style.FILL
+
+        val previewApps = appsInFolder.distinctBy { it.packageName }.take(4)
+        val cellSlots = listOf(
+            Rect(28, 28, 90, 90),
+            Rect(102, 28, 164, 90),
+            Rect(28, 102, 90, 164),
+            Rect(102, 102, 164, 164)
+        )
+
+        for (i in 0 until 4) {
+            val slot = cellSlots[i]
+            val slotF = RectF(slot)
+            val appBmp = previewApps.getOrNull(i)?.let { loadAppIconBitmap(it.packageName, 96) }
+            if (appBmp != null) {
+                canvas.save()
+                val clipPath = android.graphics.Path().apply {
+                    addRoundRect(slotF, 16f, 16f, android.graphics.Path.Direction.CW)
+                }
+                canvas.clipPath(clipPath)
+                canvas.drawBitmap(appBmp, null, slot, Paint(Paint.FILTER_BITMAP_FLAG))
+                canvas.restore()
+            } else {
+                paint.color = Color.parseColor("#2AFFFFFF")
+                canvas.drawRoundRect(slotF, 16f, 16f, paint)
+            }
+        }
+        return bmp
+    }
+
+    fun getCurrentlyPinnedShortcutIds(): Set<String> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return emptySet()
+        val sm = context.getSystemService(ShortcutManager::class.java) ?: return emptySet()
+        return runCatching { sm.pinnedShortcuts.map { it.id }.toSet() }.getOrDefault(emptySet())
+    }
+
+    /**
+     * Pins a Smart Categorized Folder shortcut to vivo OriginOS desktop AND verifies via
+     * ShortcutManager.pinnedShortcuts whether BBKLauncher2 actually placed it or blocked it
+     * due to Vivo's "桌面快捷方式" permission defaulting to Deny!
+     */
+    suspend fun pinSmartFolderAndVerify(
+        category: DesktopFolderCategory,
+        appsInFolder: List<InstalledAppItem>
+    ): PinFolderOutcome = withContext(Dispatchers.IO) {
+        if (!ShortcutManagerCompat.isRequestPinShortcutSupported(context)) {
+            return@withContext PinFolderOutcome.UNSUPPORTED
+        }
+
+        val folderBmp = renderSmartFolderIconBitmap(category, appsInFolder)
+        val folderIntent = Intent(context, DesktopFolderPopupActivity::class.java).apply {
+            action = Intent.ACTION_VIEW
+            putExtra(DesktopFolderPopupActivity.EXTRA_CATEGORY_NAME, category.name)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }
+
+        val shortcut = ShortcutInfoCompat.Builder(context, category.shortcutId)
+            .setShortLabel(category.shortName)
+            .setLongLabel("${category.emoji} ${category.title}")
+            .setIcon(IconCompat.createWithBitmap(folderBmp))
+            .setIntent(folderIntent)
+            .build()
+
+        // If already pinned on OriginOS desktop, update its 2x2 icon & intent cleanly instead of duplicate-pinning (which triggers vivo "添加失败")!
+        val beforePinned = getCurrentlyPinnedShortcutIds()
+        if (category.shortcutId in beforePinned) {
+            runCatching { ShortcutManagerCompat.updateShortcuts(context, listOf(shortcut)) }
+            return@withContext PinFolderOutcome.UPDATED_EXISTING
+        }
+
+        val requested = runCatching {
+            ShortcutManagerCompat.requestPinShortcut(context, shortcut, null)
+        }.getOrDefault(false)
+
+        if (!requested) {
+            return@withContext PinFolderOutcome.BLOCKED_BY_VIVO_SHORTCUT_PERMISSION
+        }
+
+        // Wait 750ms for Vivo BBKLauncher2 to process the pin request and check real OS pinnedShortcuts state!
+        delay(750L)
+        val afterPinned = getCurrentlyPinnedShortcutIds()
+        if (category.shortcutId in afterPinned) {
+            PinFolderOutcome.PINNED_SUCCESS
+        } else {
+            PinFolderOutcome.BLOCKED_BY_VIVO_SHORTCUT_PERMISSION
+        }
+    }
+
+    /**
+     * Directly opens Vivo OriginOS's "桌面快捷方式 (Desktop Shortcut)" permission toggle screen!
+     * Tries BBKLauncher2 PurviewActivity -> Vivo iManager single-app permission -> App Details Settings.
+     */
+    fun openVivoDesktopShortcutPermissionSettings() {
+        val candidates = listOf(
+            // 1. Vivo BBKLauncher2 exact Desktop Shortcut permission list activity
+            Intent().apply {
+                component = ComponentName(
+                    "com.bbk.launcher2",
+                    "com.bbk.launcher2.installshortcut.PurviewActivity"
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 2. Vivo iManager single-app permission page
+            Intent("permission.intent.action.softPermissionDetail").apply {
+                putExtra("packagename", context.packageName)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 3. Vivo PermissionManager main tab activity
+            Intent().apply {
+                component = ComponentName(
+                    "com.vivo.permissionmanager",
+                    "com.vivo.permissionmanager.activity.PurviewTabActivity"
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            // 4. Standard Android App Info page (应用详情 -> 权限 -> 桌面快捷方式 -> 允许)
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}")
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+
+        for (intent in candidates) {
+            val started = runCatching {
+                context.startActivity(intent)
+                true
+            }.getOrDefault(false)
+            if (started) return
+        }
+    }
+
+    /**
+     * Attempts programmatic AppWidget pin and checks if OriginOS actually added an instance.
+     * (Vivo OriginOS blocks code-driven requestPinAppWidget for non-Vivo-Store apps, requiring manual 2-finger pinch add).
+     */
+    suspend fun tryPinWidgetAndVerify(): Boolean = withContext(Dispatchers.IO) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return@withContext false
+        val mgr = AppWidgetManager.getInstance(context)
+        val provider = ComponentName(context, SmartDesktopWidgetProvider::class.java)
+        val beforeCount = mgr.getAppWidgetIds(provider).size
+
+        if (mgr.isRequestPinAppWidgetSupported) {
+            val callback = PendingIntent.getBroadcast(
+                context,
+                200,
+                Intent(context, SmartDesktopWidgetProvider::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            runCatching { mgr.requestPinAppWidget(provider, null, callback) }
+            delay(750L)
+        }
+        val afterCount = mgr.getAppWidgetIds(provider).size
+        afterCount > beforeCount
+    }
+
     fun launchApp(item: InstalledAppItem): Boolean {
         return try {
             val launcherApps = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
@@ -312,54 +502,6 @@ class DesktopOrganizerEngine(private val context: Context) {
         runCatching { context.startActivity(intent) }
     }
 
-    /**
-     * Pins a Smart Categorized Folder shortcut directly onto vivo OriginOS native home screen!
-     * Tapping the pinned icon opens DesktopFolderPopupActivity as a crisp floating folder sheet.
-     */
-    fun pinSmartFolderToOriginOsDesktop(category: DesktopFolderCategory): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        val sm = context.getSystemService(ShortcutManager::class.java) ?: return false
-        if (!sm.isRequestPinShortcutSupported) return false
-
-        val folderIntent = Intent(context, DesktopFolderPopupActivity::class.java).apply {
-            action = "com.vivox.smarttidy.OPEN_SMART_FOLDER"
-            putExtra(DesktopFolderPopupActivity.EXTRA_CATEGORY_NAME, category.name)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-
-        val shortcut = ShortcutInfo.Builder(context, "smart_folder_${category.name.lowercase(Locale.ROOT)}")
-            .setShortLabel("${category.emoji}${category.shortName}")
-            .setLongLabel("${category.emoji} ${category.title}")
-            .setIcon(Icon.createWithResource(context, R.mipmap.ic_launcher))
-            .setIntent(folderIntent)
-            .build()
-
-        // Also update dynamic shortcuts so long-pressing app icon on desktop shows top folders!
-        runCatching {
-            val existing = sm.dynamicShortcuts.filter { it.id != shortcut.id }.take(3)
-            sm.dynamicShortcuts = existing + shortcut
-        }
-
-        return sm.requestPinShortcut(shortcut, null)
-    }
-
-    /**
-     * Requests OriginOS Launcher to pin the 4x2 "智理桌面聚合舱" Widget directly onto the desktop!
-     */
-    fun requestPinDesktopOrganizerWidget(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
-        val appWidgetManager = AppWidgetManager.getInstance(context)
-        val provider = ComponentName(context, SmartDesktopWidgetProvider::class.java)
-        if (!appWidgetManager.isRequestPinAppWidgetSupported) return false
-        val callback = PendingIntent.getBroadcast(
-            context,
-            200,
-            Intent(context, SmartDesktopWidgetProvider::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        return appWidgetManager.requestPinAppWidget(provider, null, callback)
-    }
-
     fun isCleanLauncherModeEnabled(): Boolean {
         val comp = ComponentName(context, CleanLauncherActivity::class.java)
         return context.packageManager.getComponentEnabledSetting(comp) ==
@@ -381,8 +523,10 @@ class DesktopOrganizerEngine(private val context: Context) {
             "com.tencent.mm", "com.tencent.mobileqq", "com.tencent.tim",
             "com.tencent.wework", "com.alibaba.android.rimet", "com.ss.android.lark",
             "com.xingin.xhs", "com.sina.weibo", "com.zhihu.android", "com.douban.frodo",
-            "org.telegram.messenger", "com.whatsapp", "com.discord", "com.immomo.momo",
-            "cn.soulapp.android", "com.tieba.baidu"
+            "org.telegram.messenger", "org.thunderdog.challegram", "com.whatsapp",
+            "com.discord", "com.instagram.android", "com.twitter.android",
+            "com.facebook.katana", "com.facebook.orca", "com.snapchat.android",
+            "com.immomo.momo", "cn.soulapp.android", "com.tieba.baidu"
         )
 
         private val FINANCE_PACKAGES = setOf(
@@ -405,7 +549,8 @@ class DesktopOrganizerEngine(private val context: Context) {
             "com.ss.android.ugc.aweme", "com.smile.gifmaker", "tv.danmaku.bili",
             "com.tencent.qqlive", "com.qiyi.video", "com.youku.phone",
             "com.hunantv.imgo.activity", "com.netease.cloudmusic", "com.tencent.qqmusic",
-            "com.kugou.android", "com.ximalaya.ting.android", "io.iftech.android.podcast"
+            "com.kugou.android", "com.ximalaya.ting.android", "io.iftech.android.podcast",
+            "com.google.android.youtube", "com.spotify.music", "com.netflix.mediaclient"
         )
 
         private val WORK_AI_PACKAGES = setOf(
@@ -414,13 +559,22 @@ class DesktopOrganizerEngine(private val context: Context) {
             "com.alicloud.databox", "com.quark.browser", "com.android.chrome",
             "com.microsoft.emmx", "com.vivo.browser", "com.larus.nova",
             "com.moonshot.kimichat", "com.deepseek.chat", "com.openai.chatgpt",
-            "com.tencent.hunyuan.app.chat", "notion.id"
+            "com.tencent.hunyuan.app.chat", "com.anthropic.claude",
+            "com.google.android.apps.bard", "ai.perplexity.app.android", "notion.id"
         )
 
         private val TRAVEL_MAP_PACKAGES = setOf(
             "com.autonavi.minimap", "com.baidu.BaiduMap", "com.sdu.didi.psnger",
             "com.MobileTicket", "ctrip.android.view", "com.Qunar", "com.taobao.trip",
-            "com.umetrip.android.msky.app", "com.jingyao.easybike", "com.tmri.app.main"
+            "com.umetrip.android.msky.app", "com.jingyao.easybike", "com.tmri.app.main",
+            "com.google.android.apps.maps"
+        )
+
+        // Strict AI app identifiers (avoids substring "ai" matching "main", "baidu", "cainiao", etc.!)
+        private val AI_EXACT_KEYWORDS = listOf(
+            "deepseek", "chatgpt", "openai", "kimichat", "moonshot", "doubao",
+            "klingai", "kling", "hunyuan", "claude", "gemini", "perplexity",
+            "tongyi", "qianwen", "zhipu", "chatglm", "豆包", "可灵", "即梦", "元宝", "通义", "文心一言"
         )
 
         fun classifyAppPackage(
@@ -431,7 +585,7 @@ class DesktopOrganizerEngine(private val context: Context) {
             val lowerPkg = packageName.lowercase(Locale.ROOT)
             val lowerLabel = label.lowercase(Locale.ROOT)
 
-            // 1. Exact flagship app table
+            // 1. Exact flagship tables & AI tools first (so KlingAI etc. land in WORK_AI_DOCS accurately)
             if (packageName in SOCIAL_PACKAGES) return DesktopFolderCategory.SOCIAL_IM
             if (packageName in FINANCE_PACKAGES) return DesktopFolderCategory.FINANCE_PAY
             if (packageName in SHOPPING_LIFE_PACKAGES) return DesktopFolderCategory.SHOPPING_LIFE
@@ -439,7 +593,11 @@ class DesktopOrganizerEngine(private val context: Context) {
             if (packageName in WORK_AI_PACKAGES) return DesktopFolderCategory.WORK_AI_DOCS
             if (packageName in TRAVEL_MAP_PACKAGES) return DesktopFolderCategory.TRAVEL_MAP
 
-            // 2. Android ApplicationInfo.category hint (Android 8+)
+            if (AI_EXACT_KEYWORDS.any { lowerLabel.contains(it) || lowerPkg.contains(it) }) {
+                return DesktopFolderCategory.WORK_AI_DOCS
+            }
+
+            // 2. Android ApplicationInfo.category hint
             if (appInfo != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 when (appInfo.category) {
                     ApplicationInfo.CATEGORY_GAME -> return DesktopFolderCategory.GAMES
@@ -451,7 +609,7 @@ class DesktopOrganizerEngine(private val context: Context) {
                 }
             }
 
-            // 3. Game engines / publisher package patterns
+            // 3. Game publishers
             if (lowerPkg.startsWith("com.tencent.tmgp.") ||
                 lowerPkg.startsWith("com.mihoyo.") ||
                 lowerPkg.startsWith("com.hypergryph.") ||
@@ -462,22 +620,22 @@ class DesktopOrganizerEngine(private val context: Context) {
                 return DesktopFolderCategory.GAMES
             }
 
-            // 4. Semantic Chinese & English keyword matching
-            if (listOf("银行", "证券", "支付", "钱包", "理财", "信用卡", "bank", "pay", "finance").any {
+            // 4. Semantic Chinese & safe English keywords (NO bare 2-letter "ai"!)
+            if (listOf("银行", "证券", "支付", "钱包", "理财", "信用卡", "期货", "基金", "bank", "wallet", "finance").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
                 return DesktopFolderCategory.FINANCE_PAY
             }
 
-            if (listOf("聊天", "社交", "微信", "通讯", "社区", "论坛", "chat", "messenger").any {
+            if (listOf("聊天", "社交", "微信", "通讯", "社区", "论坛", "messenger", "telegram").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
                 return DesktopFolderCategory.SOCIAL_IM
             }
 
-            if (listOf("办公", "文档", "会议", "邮箱", "网盘", "笔记", "翻译", "浏览器", "扫描", "office", "mail", "note", "cloud", "ai").any {
+            if (listOf("办公", "文档", "会议", "邮箱", "网盘", "云盘", "笔记", "翻译", "浏览器", "扫描", "office", "netdisk", "browser").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
@@ -498,14 +656,13 @@ class DesktopOrganizerEngine(private val context: Context) {
                 return DesktopFolderCategory.VIDEO_MUSIC
             }
 
-            if (listOf("地图", "导航", "出行", "打车", "航空", "酒店", "旅行", "公交", "地铁", "铁路", "汽车", "map", "travel").any {
+            if (listOf("地图", "导航", "出行", "打车", "航空", "酒店", "旅行", "公交", "地铁", "铁路", "汽车", "travel").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
                 return DesktopFolderCategory.TRAVEL_MAP
             }
 
-            // 5. Vivo / OriginOS / Android system tools
             if (lowerPkg.startsWith("com.vivo.") ||
                 lowerPkg.startsWith("com.bbk.") ||
                 lowerPkg.startsWith("com.iqoo.") ||
@@ -529,7 +686,6 @@ class DesktopOrganizerEngine(private val context: Context) {
 
         fun extractUserIdFromHandle(handle: UserHandle, primaryUser: UserHandle): Int {
             if (handle == primaryUser) return 0
-            // Parse UserHandle{999} or UserHandle{10} string representation safely without hidden reflection
             val str = handle.toString()
             val digits = Regex("""\d+""").find(str)?.value?.toIntOrNull()
             return digits ?: 999

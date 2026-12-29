@@ -1,11 +1,13 @@
 package com.vivox.smarttidy
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,18 +23,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,10 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.vivox.smarttidy.dnd.FocusDndManager
 import com.vivox.smarttidy.engine.DesktopFolderCategory
 import com.vivox.smarttidy.engine.DesktopOrganizerEngine
 import com.vivox.smarttidy.engine.InstalledAppItem
@@ -53,7 +62,8 @@ import com.vivox.smarttidy.ui.theme.SmartTidyTheme
 
 /**
  * Translucent OriginOS Large-Folder Floating Sheet opened directly over the vivo X200 Ultra home screen
- * whenever the user taps a pinned Smart Folder shortcut or the 4x2 Desktop Widget!
+ * from pinned Smart Folders, the 4x2 Desktop Widget, or the Floating Edge Capsule!
+ * Supports switching across ALL 9 smart folders, quick search, and 1-tap Focus DND toggle!
  */
 class DesktopFolderPopupActivity : ComponentActivity() {
 
@@ -61,16 +71,22 @@ class DesktopFolderPopupActivity : ComponentActivity() {
         const val EXTRA_CATEGORY_NAME = "extra_desktop_category_name"
     }
 
+    private var currentCatState = mutableStateOf(DesktopFolderCategory.SOCIAL_IM)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val catName = intent?.getStringExtra(EXTRA_CATEGORY_NAME)
-        val initialCategory = DesktopFolderCategory.fromNameOrDefault(catName)
+        FocusDndManager.ensureInitialized(this)
+        currentCatState.value = DesktopFolderCategory.fromNameOrDefault(
+            intent?.getStringExtra(EXTRA_CATEGORY_NAME)
+        )
         val engine = DesktopOrganizerEngine(this)
 
         setContent {
             SmartTidyTheme {
+                val activeCategory by currentCatState
                 FolderOverlayContent(
-                    category = initialCategory,
+                    initialCategory = activeCategory,
+                    onSwitchCategory = { currentCatState.value = it },
                     engine = engine,
                     onLaunch = { app ->
                         engine.launchApp(app)
@@ -81,32 +97,55 @@ class DesktopFolderPopupActivity : ComponentActivity() {
             }
         }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        currentCatState.value = DesktopFolderCategory.fromNameOrDefault(
+            intent.getStringExtra(EXTRA_CATEGORY_NAME)
+        )
+    }
 }
 
 @Composable
 private fun FolderOverlayContent(
-    category: DesktopFolderCategory,
+    initialCategory: DesktopFolderCategory,
+    onSwitchCategory: (DesktopFolderCategory) -> Unit,
     engine: DesktopOrganizerEngine,
     onLaunch: (InstalledAppItem) -> Unit,
     onDismiss: () -> Unit
 ) {
-    var folderApps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+    val context = LocalContext.current
+    val dndState by FocusDndManager.state.collectAsState()
+    var allApps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
+    var search by remember { mutableStateOf("") }
 
-    LaunchedEffect(category) {
-        val all = engine.scanAndClassifyDesktopApps()
-        folderApps = all.filter { it.category == category }
+    LaunchedEffect(Unit) {
+        allApps = engine.scanAndClassifyDesktopApps()
+    }
+
+    val displayedApps = remember(allApps, initialCategory, search) {
+        val q = search.trim()
+        if (q.isNotEmpty()) {
+            allApps.filter {
+                it.displayLabel.contains(q, ignoreCase = true) ||
+                    it.packageName.contains(q, ignoreCase = true)
+            }
+        } else {
+            allApps.filter { it.category == initialCategory }
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.48f))
+            .background(Color.Black.copy(alpha = 0.50f))
             .clickable(
                 indication = null,
                 interactionSource = remember { MutableInteractionSource() },
                 onClick = onDismiss
             )
-            .padding(22.dp),
+            .padding(18.dp),
         contentAlignment = Alignment.Center
     ) {
         Card(
@@ -120,25 +159,71 @@ private fun FolderOverlayContent(
                     onClick = {}
                 )
         ) {
-            Column(modifier = Modifier.padding(18.dp)) {
+            Column(modifier = Modifier.padding(16.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${category.emoji} ${category.title} (${folderApps.size})",
+                        text = "${initialCategory.emoji} ${initialCategory.title} (${displayedApps.size})",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold,
                         modifier = Modifier.weight(1f)
                     )
+                    Surface(
+                        color = if (dndState.isActive) Color(0xFF7C3AED) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.clickable {
+                            FocusDndManager.setFocusDndActive(context, !dndState.isActive)
+                        }
+                    ) {
+                        Text(
+                            text = if (dndState.isActive) "🌙 勿扰中" else "🌙 勿扰关",
+                            color = if (dndState.isActive) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Filled.Close, contentDescription = "关闭")
                     }
                 }
 
-                Spacer(modifier = Modifier.height(8.dp))
+                // Switch across all 9 Smart Folders inside one popup!
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    DesktopFolderCategory.entries.forEach { cat ->
+                        FilterChip(
+                            selected = cat == initialCategory && search.isBlank(),
+                            onClick = {
+                                search = ""
+                                onSwitchCategory(cat)
+                            },
+                            label = { Text("${cat.emoji}${cat.shortName}", maxLines = 1) }
+                        )
+                    }
+                }
 
-                if (folderApps.isEmpty()) {
+                Spacer(modifier = Modifier.height(6.dp))
+
+                OutlinedTextField(
+                    value = search,
+                    onValueChange = { search = it },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                    placeholder = { Text("秒搜全机应用或分身…") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                if (displayedApps.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -146,7 +231,7 @@ private fun FolderOverlayContent(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "该智能文件夹下暂无已安装应用",
+                            text = "暂无匹配应用",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -157,9 +242,9 @@ private fun FolderOverlayContent(
                         contentPadding = PaddingValues(vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.height(340.dp)
+                        modifier = Modifier.height(320.dp)
                     ) {
-                        items(folderApps, key = { it.uniqueKey }) { app ->
+                        items(displayedApps, key = { it.uniqueKey }) { app ->
                             AppGridIconTile(
                                 app = app,
                                 engine = engine,
@@ -228,7 +313,7 @@ fun AppGridIconTile(
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = app.displayLabel,
+            text = app.cleanGridLabel,
             style = MaterialTheme.typography.labelSmall,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

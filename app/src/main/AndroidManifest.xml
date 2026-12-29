@@ -59,14 +59,17 @@
             </intent-filter>
         </activity>
 
-        <!-- Floating Smart Desktop Folder Popup (Launched from Pinned Desktop Folders & 4x2 Widget) -->
+        <!-- Floating Smart Desktop Folder Popup (Compatible with Vivo OriginOS BBKLauncher2 Pinned Shortcuts) -->
         <activity
             android:name=".DesktopFolderPopupActivity"
-            android:excludeFromRecents="true"
             android:exported="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity=""
-            android:theme="@style/Theme.SmartTidyX.Translucent" />
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.SmartTidyX.Translucent">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- Optional Zero-Clutter Categorized Home Launcher Mode (Opt-In: Disabled by Default) -->
         <activity

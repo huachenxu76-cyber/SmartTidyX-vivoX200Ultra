@@ -247,6 +247,14 @@ class SmartTidyEngineTest {
             DesktopFolderCategory.VIVO_SYSTEM_TOOLS,
             DesktopOrganizerEngine.classifyAppPackage("com.vivo.gallery", "相册")
         )
+        assertEquals(
+            DesktopFolderCategory.WORK_AI_DOCS,
+            DesktopOrganizerEngine.classifyAppPackage("com.kwai.kling", "KLINGAI")
+        )
+        assertEquals(
+            DesktopFolderCategory.OTHER_LOW_FREQ,
+            DesktopOrganizerEngine.classifyAppPackage("com.unknown.maintool", "普通杂项")
+        )
     }
 
     @Test

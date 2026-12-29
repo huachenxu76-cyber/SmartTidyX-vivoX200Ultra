@@ -126,6 +126,20 @@
             </intent-filter>
         </service>
 
+        <!-- Native Vivo OriginOS Desktop Auto-Arranger Robot (0 Internet Permission, On-Demand Only) -->
+        <service
+            android:name=".desktop.OriginOsDesktopArrangeService"
+            android:exported="true"
+            android:label="@string/accessibility_arrange_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/desktop_arrange_accessibility_info" />
+        </service>
+
         <!-- OriginOS Control Center Quick Settings Tile ("专属勿扰") -->
         <service
             android:name=".dnd.FocusDndTileService"

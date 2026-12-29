@@ -76,18 +76,24 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.vivox.smarttidy.AppGridIconTile
+import com.vivox.smarttidy.desktop.DesktopArrangeCoordinator
+import com.vivox.smarttidy.desktop.DesktopArrangeMode
+import com.vivox.smarttidy.desktop.OriginOsDesktopArrangeService
 import com.vivox.smarttidy.dnd.AppPopupRule
 import com.vivox.smarttidy.dnd.FloatingMessageBannerController
 import com.vivox.smarttidy.dnd.FocusDndManager
 import com.vivox.smarttidy.engine.DesktopFolderCategory
 import com.vivox.smarttidy.engine.DesktopOrganizerEngine
 import com.vivox.smarttidy.engine.InstalledAppItem
-import com.vivox.smarttidy.engine.PinFolderOutcome
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 
 // ============================================================================
-// 1. PHONE DESKTOP AUTO-ORGANIZER TAB (自动整理手机桌面 · 深度适配 vivo OriginOS 5)
+// 1. REAL NATIVE VIVO DESKTOP AUTO-ARRANGER TAB (真机原生桌面自动归纳摆齐 · 零额外收纳框)
 // ============================================================================
 @Composable
 fun DesktopOrganizerTab() {
@@ -96,23 +102,25 @@ fun DesktopOrganizerTab() {
     val scope = rememberCoroutineScope()
     val engine = remember(context) { DesktopOrganizerEngine(context) }
 
+    val arrangeConfig by DesktopArrangeCoordinator.config.collectAsState()
+    val arrangeStatus by DesktopArrangeCoordinator.status.collectAsState()
+
+    var hasAccessibilityPerm by remember {
+        mutableStateOf(OriginOsDesktopArrangeService.isServiceEnabled(context))
+    }
     var allApps by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
     var isScanning by remember { mutableStateOf(true) }
-    var isPinning by remember { mutableStateOf(false) }
-    var pinnedIds by remember { mutableStateOf(engine.getCurrentlyPinnedShortcutIds()) }
-    var expandedFolder by remember { mutableStateOf<DesktopFolderCategory?>(DesktopFolderCategory.SOCIAL_IM) }
+    var expandedFolder by remember { mutableStateOf<DesktopFolderCategory?>(null) }
     var showDeclutterMode by remember { mutableStateOf(false) }
-    var cleanLauncherEnabled by remember { mutableStateOf(engine.isCleanLauncherModeEnabled()) }
-    var edgeDockEnabled by remember { mutableStateOf(DesktopEdgeDockController.isEnabled(context)) }
     var appToReassign by remember { mutableStateOf<InstalledAppItem?>(null) }
-    var showVivoShortcutPermDialog by remember { mutableStateOf(false) }
-    var showVivoWidgetGuideDialog by remember { mutableStateOf(false) }
+    var showAccessibilityGuideDialog by remember { mutableStateOf(false) }
 
     fun reloadDesktopApps() {
         scope.launch {
             isScanning = true
+            // Automatically disable any old v2.x pinned shortcuts & hide legacy edge capsule
+            engine.cleanupLegacyShortcutsAndEdgeDock()
             allApps = engine.scanAndClassifyDesktopApps()
-            pinnedIds = engine.getCurrentlyPinnedShortcutIds()
             isScanning = false
         }
     }
@@ -124,11 +132,7 @@ fun DesktopOrganizerTab() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                pinnedIds = engine.getCurrentlyPinnedShortcutIds()
-                if (DesktopEdgeDockController.isEnabled(context) && Settings.canDrawOverlays(context)) {
-                    DesktopEdgeDockController.restoreIfEnabled(context)
-                    edgeDockEnabled = true
-                }
+                hasAccessibilityPerm = OriginOsDesktopArrangeService.isServiceEnabled(context)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -141,36 +145,6 @@ fun DesktopOrganizerTab() {
         allApps.filter { !it.isSystemApp && !it.isClone }.sortedByDescending { it.apkSizeBytes }
     }
 
-    fun handlePinSingleFolder(cat: DesktopFolderCategory) {
-        if (isPinning) return
-        scope.launch {
-            isPinning = true
-            val outcome = engine.pinSmartFolderAndVerify(cat, grouped[cat].orEmpty())
-            pinnedIds = engine.getCurrentlyPinnedShortcutIds()
-            isPinning = false
-            when (outcome) {
-                PinFolderOutcome.PINNED_SUCCESS -> {
-                    Toast.makeText(
-                        context,
-                        "✓ 已成功将「${cat.shortName}」2×2 文件夹添加到 vivo 桌面！",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-                PinFolderOutcome.UPDATED_EXISTING -> {
-                    Toast.makeText(
-                        context,
-                        "✓「${cat.shortName}」已在你的 vivo 桌面上，已为你刷新最新图标！",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-                PinFolderOutcome.BLOCKED_BY_VIVO_SHORTCUT_PERMISSION,
-                PinFolderOutcome.UNSUPPORTED -> {
-                    showVivoShortcutPermDialog = true
-                }
-            }
-        }
-    }
-
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -180,41 +154,41 @@ fun DesktopOrganizerTab() {
     ) {
         item {
             Text(
-                text = "📱 自动整理手机桌面",
+                text = "🤖 原生桌面全自动归纳摆齐",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = "已智能识别全机 ${allApps.size} 个应用（含 $cloneCount 个分身）归入 9 大文件夹，点开任意文件夹均可自由切换全部 9 类！",
+                text = "不往桌面塞任何新收纳框！直接在你的 vivo 系统桌面上，把分散在各屏的同类软件自动拖进 vivo 原生文件夹、跨屏往前集中并按行列严丝合缝排整齐。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
-        // Vivo OriginOS Desktop Shortcut Permission Notice Card (Eliminates "添加失败"!)
-        if (pinnedIds.isEmpty()) {
-            item {
+        // Step 1: Accessibility Engine Status & One-Tap Authorization Card
+        item {
+            if (!hasAccessibilityPerm) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
                     shape = RoundedCornerShape(18.dp)
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(15.dp)) {
                         Text(
-                            text = "🔑 为什么 vivo 桌面会弹「添加失败」？一键解锁即可！",
+                            text = "1️⃣ 第一步：开启「原生桌面自动归纳排齐」权限（仅需开 1 次）",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = Color(0xFF78350F)
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "vivo OriginOS 默认关闭新安装应用的「桌面快捷方式」权限，不开启直接发桌面会被系统拦截提示“添加失败”。点下方按钮将该权限设为「允许」，即可一键把 2×2 真实图标大文件夹放到桌面！",
+                            text = "vivo 系统禁止普通应用后台直接改桌面数据库，开启无障碍手势后，智理 X 才能替你自动长按拖动桌面图标、合并进 vivo 原生文件夹并补齐空位。\n🔒 本应用已彻底移除互联网权限（0 联网），100% 纯本地运行！",
                             style = MaterialTheme.typography.bodySmall,
                             color = Color(0xFF92400E)
                         )
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
-                            onClick = { engine.openVivoDesktopShortcutPermissionSettings() },
+                            onClick = { OriginOsDesktopArrangeService.openAccessibilitySettings(context) },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color(0xFFD97706),
                                 contentColor = Color.White
@@ -222,14 +196,41 @@ fun DesktopOrganizerTab() {
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("一键跳转开启 vivo「桌面快捷方式」权限", fontWeight = FontWeight.Bold)
+                            Text("一键去已下载的服务开启「智理 X · 原生桌面自动归纳」", fontWeight = FontWeight.Bold)
                         }
+                    }
+                }
+            } else {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFECFDF5)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF059669),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "vivo 原生桌面自动归纳手势引擎已就绪（0 联网 · 纯本地安全运行）",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF065F46),
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
         }
 
-        // Hero Card: Batch Send 2x2 Folders + 4x2 Widget Guide
+        // Hero Card: Primary One-Click Auto-Arrange Vivo Desktop Console
         item {
             Box(
                 modifier = Modifier
@@ -237,140 +238,188 @@ fun DesktopOrganizerTab() {
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         Brush.linearGradient(
-                            colors = listOf(Color(0xFF0F766E), Color(0xFF2563EB), Color(0xFF4F46E5))
+                            colors = listOf(Color(0xFF0F766E), Color(0xFF1D4ED8), Color(0xFF4338CA))
                         )
                     )
                     .padding(18.dp)
             ) {
                 Column {
                     Text(
-                        text = if (isScanning) "正在扫描并智能归类全机桌面图标…"
-                        else "✨ 全机应用 9 大分类已就绪（已在桌面 ${pinnedIds.size} 个）",
+                        text = if (arrangeStatus.isRunning) {
+                            "🤖 正在自动归纳 vivo 桌面（第 ${arrangeStatus.currentPage}/${arrangeStatus.totalPages} 屏）"
+                        } else if (isScanning) {
+                            "正在分析全机 ${allApps.size} 款软件分类…"
+                        } else {
+                            "✨ 已识别全机 ${allApps.size} 款软件（含 $cloneCount 个分身）"
+                        },
                         color = Color.White,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "生成的桌面文件夹采用真实 2×2 应用缩略图标，点开任意一个即可滑动切换全部 9 大分类、秒搜分身与一键开关勿扰！",
-                        color = Color.White.copy(alpha = 0.88f),
+                        text = arrangeStatus.stepHeadline,
+                        color = Color.White.copy(alpha = 0.90f),
                         style = MaterialTheme.typography.bodySmall
                     )
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
+                    if (arrangeStatus.isRunning) {
+                        Button(
+                            onClick = { OriginOsDesktopArrangeService.triggerStop() },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFEF4444),
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("立即停止自动整理（或按音量下键急停）", fontWeight = FontWeight.ExtraBold)
+                        }
+                    } else {
                         Button(
                             onClick = {
-                                if (isPinning) return@Button
-                                scope.launch {
-                                    isPinning = true
-                                    val top4 = listOf(
-                                        DesktopFolderCategory.SOCIAL_IM,
-                                        DesktopFolderCategory.FINANCE_PAY,
-                                        DesktopFolderCategory.WORK_AI_DOCS,
-                                        DesktopFolderCategory.SHOPPING_LIFE
-                                    )
-                                    var okCount = 0
-                                    var blocked = false
-                                    for (cat in top4) {
-                                        val res = engine.pinSmartFolderAndVerify(cat, grouped[cat].orEmpty())
-                                        if (res == PinFolderOutcome.BLOCKED_BY_VIVO_SHORTCUT_PERMISSION ||
-                                            res == PinFolderOutcome.UNSUPPORTED
-                                        ) {
-                                            blocked = true
-                                            break
-                                        }
-                                        okCount++
-                                        delay(350L)
-                                    }
-                                    pinnedIds = engine.getCurrentlyPinnedShortcutIds()
-                                    isPinning = false
-                                    if (blocked) {
-                                        showVivoShortcutPermDialog = true
-                                    } else {
-                                        Toast.makeText(
-                                            context,
-                                            "✓ 已成功将 $okCount 个高频 2×2 智能大文件夹放到 vivo 桌面！",
-                                            Toast.LENGTH_LONG
-                                        ).show()
-                                    }
+                                hasAccessibilityPerm = OriginOsDesktopArrangeService.isServiceEnabled(context)
+                                if (!hasAccessibilityPerm) {
+                                    showAccessibilityGuideDialog = true
+                                    return@Button
+                                }
+                                val started = OriginOsDesktopArrangeService.triggerStart(arrangeConfig)
+                                if (!started) {
+                                    Toast.makeText(
+                                        context,
+                                        "无障碍服务正在唤醒，请在无障碍设置中关闭再重开一次「智理 X」即可激活",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    OriginOsDesktopArrangeService.openAccessibilitySettings(context)
                                 }
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = Color.White,
                                 contentColor = Color(0xFF1E3A8A)
                             ),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1.25f)
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(vertical = 13.dp, horizontal = 16.dp),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Icon(Icons.Filled.PushPin, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(if (isPinning) "正在放上桌面…" else "一键推送4大高频夹", fontWeight = FontWeight.ExtraBold)
+                            Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "🚀 立即自动归纳摆齐我的 vivo 桌面",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
+                    }
 
-                        OutlinedButton(
-                            onClick = {
-                                scope.launch {
-                                    val added = engine.tryPinWidgetAndVerify()
-                                    if (added) {
-                                        Toast.makeText(context, "✓ 已成功添加 4×2 智理桌面小组件！", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        showVivoWidgetGuideDialog = true
-                                    }
-                                }
-                            },
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Filled.Widgets, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("4×2桌面组件")
-                        }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "提示：开始后会自动退回 vivo 桌面逐个拖动归类并补齐空位；整理期间请勿触碰屏幕，随时可点顶部「⏹ 停止」或按【音量下键】中断。",
+                        color = Color.White.copy(alpha = 0.78f),
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+            }
+        }
+
+        // Warning or Completion Banner
+        arrangeStatus.warningMessage?.let { warn ->
+            item {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFFEE2E2)),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text(
+                        text = "⚠️ $warn",
+                        color = Color(0xFF991B1B),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            }
+        }
+
+        arrangeStatus.finishedSummary?.let { doneMsg ->
+            if (arrangeStatus.warningMessage == null) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFDCFCE7)),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(
+                            text = doneMsg,
+                            color = Color(0xFF166534),
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(14.dp)
+                        )
                     }
                 }
             }
         }
 
-        // Zero-Launcher-Restriction Floating Edge Capsule + Optional Clean Home Switch
+        // Mode Selection & Safety Switches Card
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                 shape = RoundedCornerShape(18.dp)
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "⚡ 开启「桌面灵动侧边收纳舱」（免桌面快捷权限）",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = "在屏幕右侧边缘悬浮半透明小胶囊（可上下拖动），在任意桌面页点一下即弹出 9 大分类夹！",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = edgeDockEnabled,
-                            onCheckedChange = { enabled ->
-                                if (enabled && !Settings.canDrawOverlays(context)) {
-                                    DesktopEdgeDockController.setEnabled(context, true)
-                                    Toast.makeText(context, "请授权悬浮窗权限，返回即自动显示右侧灵动收纳胶囊", Toast.LENGTH_LONG).show()
-                                    FocusDndManager.openOverlayPermissionSettings(context)
-                                } else {
-                                    edgeDockEnabled = enabled
-                                    DesktopEdgeDockController.setEnabled(context, enabled)
+                    Text(
+                        text = "⚙️ 选择原生桌面自动归纳方式",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    DesktopArrangeMode.entries.forEach { modeOption ->
+                        val selected = arrangeConfig.mode == modeOption
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                                )
+                                .border(
+                                    width = if (selected) 1.5.dp else 0.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clickable {
+                                    DesktopArrangeCoordinator.updateConfig { it.copy(mode = modeOption) }
                                 }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            RadioButton(
+                                selected = selected,
+                                onClick = {
+                                    DesktopArrangeCoordinator.updateConfig { it.copy(mode = modeOption) }
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = MaterialTheme.colorScheme.primary
+                                )
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = modeOption.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = modeOption.subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
                             }
-                        )
+                        }
                     }
 
                     HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp))
@@ -381,29 +430,72 @@ fun DesktopOrganizerTab() {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "🏠 可选：启用「智理极简分类桌面」模式",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "🛡️ 保护第 1 屏主屏不动（从第 2 屏开始整理）",
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "按 Home 键直接进入零杂项 9 宫格极简桌面，随时可切回 OriginOS 系统桌面",
+                                text = "保留第 1 屏常用时钟天气与高频排版，自动把第 2~11 屏杂乱图标归纳排齐",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
-                            checked = cleanLauncherEnabled,
+                            checked = arrangeConfig.protectFirstPage,
                             onCheckedChange = { enabled ->
-                                cleanLauncherEnabled = enabled
-                                engine.setCleanLauncherModeEnabled(enabled)
-                                if (enabled) {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(Settings.ACTION_HOME_SETTINGS)
-                                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        )
-                                    }
-                                }
+                                DesktopArrangeCoordinator.updateConfig { it.copy(protectFirstPage = enabled) }
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🏷️ 自动为新建的 vivo 原生文件夹写入名称",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "合并创建原生文件夹后自动命名为「支付金融」「购物生活」等",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = arrangeConfig.autoNameFolders,
+                            onCheckedChange = { enabled ->
+                                DesktopArrangeCoordinator.updateConfig { it.copy(autoNameFolders = enabled) }
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "🧹 自动清理桌面上旧版残留的快捷方式框",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "扫描到之前版本带智理角标的旧快捷框时自动从桌面移除（绝不卸载任何应用）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = arrangeConfig.removeLegacyShortcutBoxes,
+                            onCheckedChange = { enabled ->
+                                DesktopArrangeCoordinator.updateConfig { it.copy(removeLegacyShortcutBoxes = enabled) }
                             }
                         )
                     }
@@ -417,12 +509,14 @@ fun DesktopOrganizerTab() {
                         FilterChip(
                             selected = !showDeclutterMode,
                             onClick = { showDeclutterMode = false },
-                            label = { Text("📂 9大智能文件夹 (${allApps.size})", maxLines = 1) }
+                            label = { Text("🎯 预调软件归类规则 (${allApps.size})", maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors()
                         )
                         FilterChip(
                             selected = showDeclutterMode,
                             onClick = { showDeclutterMode = true },
-                            label = { Text("🧹 应用瘦身卸载 (${thirdPartyApps.size})", maxLines = 1) }
+                            label = { Text("🧹 应用瘦身卸载 (${thirdPartyApps.size})", maxLines = 1) },
+                            colors = FilterChipDefaults.filterChipColors()
                         )
                     }
                 }
@@ -475,7 +569,6 @@ fun DesktopOrganizerTab() {
             items(DesktopFolderCategory.entries, key = { it.name }) { cat ->
                 val appsInCat = grouped[cat].orEmpty()
                 val isExpanded = expandedFolder == cat
-                val alreadyOnDesktop = cat.shortcutId in pinnedIds
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(18.dp),
@@ -500,7 +593,7 @@ fun DesktopOrganizerTab() {
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${cat.title} (${appsInCat.size})",
+                                    text = "原生文件夹「${cat.shortName}」(${appsInCat.size} 款)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -512,20 +605,12 @@ fun DesktopOrganizerTab() {
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            TextButton(onClick = { handlePinSingleFolder(cat) }) {
-                                Icon(
-                                    imageVector = if (alreadyOnDesktop) Icons.Filled.CheckCircle else Icons.Filled.PushPin,
-                                    contentDescription = null,
-                                    tint = if (alreadyOnDesktop) Color(0xFF059669) else MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = if (alreadyOnDesktop) "已在桌面" else "发到桌面",
-                                    color = if (alreadyOnDesktop) Color(0xFF059669) else MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
+                            Text(
+                                text = if (isExpanded) "收起" else "展开微调",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
 
                         if (isExpanded && appsInCat.isNotEmpty()) {
@@ -567,53 +652,33 @@ fun DesktopOrganizerTab() {
         }
     }
 
-    // Vivo OriginOS Desktop Shortcut Permission Dialog (Solves "添加失败" directly!)
-    if (showVivoShortcutPermDialog) {
+    // Guide Dialog when user taps Start before toggling Accessibility Service
+    if (showAccessibilityGuideDialog) {
         AlertDialog(
-            onDismissRequest = { showVivoShortcutPermDialog = false },
-            title = { Text("需要开启 vivo「桌面快捷方式」权限") },
+            onDismissRequest = { showAccessibilityGuideDialog = false },
+            title = { Text("请先开启 vivo 原生桌面自动归纳权限") },
             text = {
                 Text(
-                    "刚刚 vivo 系统桌面弹出「添加失败」，是因为 OriginOS 默认禁止新安装的应用向桌面放置图标。\n\n" +
-                        "解决方法（仅需开 1 次）：\n" +
-                        "点击下方「立即去开启」→ 找到「智理 X」（或点 权限 → 桌面快捷方式）→ 设为【允许】，返回再点「发到桌面」即可 100% 成功生成 2×2 大文件夹！\n\n" +
-                        "（或者你也可以直接打开页面上的「⚡ 桌面灵动侧边收纳舱」，无需桌面快捷权限！）"
+                    "要让智理 X 直接在你的 vivo 桌面上自动把杂乱图标拖入原生文件夹并排整齐（而不是新建快捷框），需要开启一次无障碍手势权限：\n\n" +
+                        "1️⃣ 点击下方「去开启无障碍服务」；\n" +
+                        "2️⃣ 点【已下载的服务】（或已安装的服务）→ 找到【智理 X · 原生桌面自动归纳排齐】并打开开关；\n" +
+                        "3️⃣ 返回点击「立即自动归纳摆齐我的 vivo 桌面」，手机就会自动回到桌面开始归类排齐！\n\n" +
+                        "（注：若 vivo 桌面开启过「锁定桌面布局」，请先在桌面设置中关闭锁定。）"
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        showVivoShortcutPermDialog = false
-                        engine.openVivoDesktopShortcutPermissionSettings()
+                        showAccessibilityGuideDialog = false
+                        OriginOsDesktopArrangeService.openAccessibilitySettings(context)
                     }
                 ) {
-                    Text("立即去开启「桌面快捷方式」")
+                    Text("去开启无障碍服务")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showVivoShortcutPermDialog = false }) {
-                    Text("我知道了")
-                }
-            }
-        )
-    }
-
-    // Vivo OriginOS 4x2 Widget Manual Pinch Add Guide Dialog
-    if (showVivoWidgetGuideDialog) {
-        AlertDialog(
-            onDismissRequest = { showVivoWidgetGuideDialog = false },
-            title = { Text("vivo OriginOS 添加 4×2 桌面聚合组件方法") },
-            text = {
-                Text(
-                    "vivo OriginOS 系统桌面限制了非官方商店组件通过代码自动塞入桌面，请用 OriginOS 原生手势 3 秒添加：\n\n" +
-                        "1️⃣ 回到 vivo 手机桌面，在空白处【双指往内捏合】（或长按空白处）；\n" +
-                        "2️⃣ 点击底部的【原子组件】；\n" +
-                        "3️⃣ 往下滑找到【智理 X · 桌面分类聚合舱 (4×2)】，点一下即可放到桌面！"
-                )
-            },
-            confirmButton = {
-                Button(onClick = { showVivoWidgetGuideDialog = false }) {
-                    Text("明白了")
+                TextButton(onClick = { showAccessibilityGuideDialog = false }) {
+                    Text("取消")
                 }
             }
         )
@@ -623,7 +688,7 @@ fun DesktopOrganizerTab() {
     appToReassign?.let { targetApp ->
         AlertDialog(
             onDismissRequest = { appToReassign = null },
-            title = { Text("将「${targetApp.displayLabel}」移入哪个智能文件夹？") },
+            title = { Text("自动整理时将「${targetApp.displayLabel}」归入哪个原生文件夹？") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     DesktopFolderCategory.entries.forEach { cat ->
@@ -643,7 +708,7 @@ fun DesktopOrganizerTab() {
                                 }
                         ) {
                             Text(
-                                text = "${cat.emoji} ${cat.title}",
+                                text = "${cat.emoji} ${cat.shortName}（${cat.title}）",
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 fontWeight = FontWeight.Medium
                             )

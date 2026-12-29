@@ -14,7 +14,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        DesktopEdgeDockController.restoreIfEnabled(this)
+        // Ensure legacy v2.x floating right-edge box is turned off so desktop stays 100% pure OriginOS
+        DesktopEdgeDockController.setEnabled(this, false)
         setContent {
             SmartTidyTheme {
                 val vm: MainViewModel = viewModel()

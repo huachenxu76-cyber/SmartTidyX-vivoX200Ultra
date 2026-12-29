@@ -5,4 +5,6 @@
     <string name="provider_root_summary">身份证件 · 发票票据 · 合同PDF · 支持搜图片文字</string>
     <string name="widget_desc">智理桌面聚合舱 · 6大智能分类文件夹与专属勿扰一键开关</string>
     <string name="dnd_tile_label">专属勿扰</string>
+    <string name="accessibility_arrange_label">智理 X · 原生桌面自动归纳排齐</string>
+    <string name="accessibility_arrange_desc">开启后，仅在你点击「立即自动归纳摆齐桌面」时，自动将 vivo 系统桌面上分散各屏的同类软件拖入 vivo 原生文件夹，并按行列往前屏紧凑对齐补平空洞。本应用无任何联网权限（0 流量纯离线），绝不收集任何屏幕信息。</string>
 </resources>

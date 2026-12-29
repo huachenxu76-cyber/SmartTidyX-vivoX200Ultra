@@ -341,6 +341,32 @@ class DesktopOrganizerEngine(private val context: Context) {
     }
 
     /**
+     * Disables any legacy v2.x pinned folder shortcut boxes and hides the floating right-edge capsule
+     * so SmartTidy X v3.0+ strictly arranges Vivo's own native desktop icons without adding extra boxes!
+     */
+    fun cleanupLegacyShortcutsAndEdgeDock(): Int {
+        com.vivox.smarttidy.ui.DesktopEdgeDockController.setEnabled(context, false)
+        runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(context) }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return 0
+        val sm = context.getSystemService(ShortcutManager::class.java) ?: return 0
+        val legacyPinned = runCatching {
+            sm.pinnedShortcuts
+                .map { it.id }
+                .filter { it.startsWith("smart_folder_") }
+        }.getOrDefault(emptyList())
+
+        if (legacyPinned.isNotEmpty()) {
+            runCatching {
+                sm.disableShortcuts(
+                    legacyPinned,
+                    "已升级为 vivo 原生桌面自动归纳模式，旧版快捷框已停用"
+                )
+            }
+        }
+        return legacyPinned.size
+    }
+
+    /**
      * Pins a Smart Categorized Folder shortcut to vivo OriginOS desktop AND verifies via
      * ShortcutManager.pinnedShortcuts whether BBKLauncher2 actually placed it or blocked it
      * due to Vivo's "桌面快捷方式" permission defaulting to Deny!
@@ -614,49 +640,53 @@ class DesktopOrganizerEngine(private val context: Context) {
                 lowerPkg.startsWith("com.mihoyo.") ||
                 lowerPkg.startsWith("com.hypergryph.") ||
                 lowerPkg.startsWith("com.kurogame.") ||
+                lowerPkg == "com.tencent.kihan" ||
                 lowerPkg.contains(".game") ||
-                lowerLabel.contains("游戏") || lowerLabel.contains("王者") || lowerLabel.contains("原神")
+                listOf("游戏", "王者", "原神", "火影", "星穹", "吃鸡", "和平精英", "手游").any { lowerLabel.contains(it) }
             ) {
                 return DesktopFolderCategory.GAMES
             }
 
             // 4. Semantic Chinese & safe English keywords (NO bare 2-letter "ai"!)
-            if (listOf("银行", "证券", "支付", "钱包", "理财", "信用卡", "期货", "基金", "bank", "wallet", "finance").any {
-                    lowerLabel.contains(it) || lowerPkg.contains(it)
-                }
+            if (listOf(
+                    "银行", "证券", "支付", "钱包", "理财", "信用卡", "期货", "基金", "闪付",
+                    "币安", "欧易", "bank", "wallet", "finance", "binance", "okx", "bitget", "crypto"
+                ).any { lowerLabel.contains(it) || lowerPkg.contains(it) }
             ) {
                 return DesktopFolderCategory.FINANCE_PAY
             }
 
-            if (listOf("聊天", "社交", "微信", "通讯", "社区", "论坛", "messenger", "telegram").any {
+            if (listOf("聊天", "社交", "微信", "通讯", "社区", "论坛", "微博", "小红书", "messenger", "telegram").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
                 return DesktopFolderCategory.SOCIAL_IM
             }
 
-            if (listOf("办公", "文档", "会议", "邮箱", "网盘", "云盘", "笔记", "翻译", "浏览器", "扫描", "office", "netdisk", "browser").any {
+            if (listOf("办公", "文档", "会议", "邮箱", "网盘", "云盘", "笔记", "翻译", "浏览器", "扫描", "wps", "office", "netdisk", "browser").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
                 return DesktopFolderCategory.WORK_AI_DOCS
             }
 
-            if (listOf("商城", "购物", "外卖", "买菜", "快递", "优选", "超市", "团购", "shop", "mall").any {
-                    lowerLabel.contains(it) || lowerPkg.contains(it)
-                }
+            if (listOf(
+                    "商城", "购物", "外卖", "买菜", "快递", "优选", "超市", "团购", "回收",
+                    "国网", "电网", "快办", "政务", "社保", "公积金", "米家", "smarthome", "shop", "mall"
+                ).any { lowerLabel.contains(it) || lowerPkg.contains(it) }
             ) {
                 return DesktopFolderCategory.SHOPPING_LIFE
             }
 
-            if (listOf("视频", "音乐", "影视", "直播", "听书", "电台", "阅读", "小说", "动漫", "video", "music", "player").any {
-                    lowerLabel.contains(it) || lowerPkg.contains(it)
-                }
+            if (listOf(
+                    "视频", "音乐", "影视", "直播", "短剧", "读书", "听书", "电台", "阅读", "小说", "动漫",
+                    "weread", "video", "music", "player"
+                ).any { lowerLabel.contains(it) || lowerPkg.contains(it) }
             ) {
                 return DesktopFolderCategory.VIDEO_MUSIC
             }
 
-            if (listOf("地图", "导航", "出行", "打车", "航空", "酒店", "旅行", "公交", "地铁", "铁路", "汽车", "travel").any {
+            if (listOf("地图", "导航", "出行", "打车", "航空", "酒店", "旅行", "公交", "地铁", "铁路", "12306", "12123", "汽车", "travel").any {
                     lowerLabel.contains(it) || lowerPkg.contains(it)
                 }
             ) {
@@ -667,6 +697,9 @@ class DesktopOrganizerEngine(private val context: Context) {
                 lowerPkg.startsWith("com.bbk.") ||
                 lowerPkg.startsWith("com.iqoo.") ||
                 lowerPkg.startsWith("com.android.") ||
+                listOf("相机", "相册", "设置", "文件管理", "蓝牙", "遥控", "互传", "应用商店", "i管家", "photos").any {
+                    lowerLabel.contains(it)
+                } ||
                 (appInfo != null && (appInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0)
             ) {
                 return DesktopFolderCategory.VIVO_SYSTEM_TOOLS

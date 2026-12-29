@@ -299,6 +299,120 @@ class SmartTidyEngineTest {
         assertFalse(FocusDndManager.shouldAllowPopup(rules, "com.ss.android.ugc.aweme", isClone = false))
     }
 
+    @Test
+    fun `cleans OriginOS notification badge suffixes and parses vivo page indicator accurately`() {
+        assertEquals("微信", com.vivox.smarttidy.desktop.DesktopGridPlanner.cleanDesktopNodeLabel("微信，3条新通知"))
+        assertEquals("京东快递", com.vivox.smarttidy.desktop.DesktopGridPlanner.cleanDesktopNodeLabel("京东快递, 12条未读"))
+        assertEquals("支付金融", com.vivox.smarttidy.desktop.DesktopGridPlanner.cleanDesktopNodeLabel("文件夹：支付金融"))
+        assertEquals("铁路12306", com.vivox.smarttidy.desktop.DesktopGridPlanner.cleanDesktopNodeLabel("铁路12306 有新通知"))
+
+        assertEquals(4 to 11, com.vivox.smarttidy.desktop.DesktopGridPlanner.parsePageIndicatorText("=  4/11"))
+        assertEquals(10 to 11, com.vivox.smarttidy.desktop.DesktopGridPlanner.parsePageIndicatorText("10/11"))
+        assertEquals(3 to 11, com.vivox.smarttidy.desktop.DesktopGridPlanner.parsePageIndicatorText("第3页，共11页"))
+    }
+
+    @Test
+    fun `plans Vivo native folder merges and compacts sparse 4x7 page from top-left with zero collisions`() {
+        val grid = com.vivox.smarttidy.desktop.DesktopGridPlanner.calibrateVivoGrid(
+            screenWidth = 1440,
+            screenHeight = 3168,
+            observed1x1Centers = emptyList()
+        )
+        assertEquals(4, grid.cols)
+        assertEquals(7, grid.rows)
+        assertEquals(com.vivox.smarttidy.desktop.GridSlot(0, 0), grid.snapToSlot(226f, 361f))
+        assertEquals(com.vivox.smarttidy.desktop.GridSlot(3, 6), grid.snapToSlot(1214f, 2427f))
+
+        fun mkItem(
+            label: String,
+            kind: com.vivox.smarttidy.desktop.LauncherItemKind,
+            cat: DesktopFolderCategory?,
+            col: Int,
+            row: Int
+        ): com.vivox.smarttidy.desktop.ScannedDesktopItem {
+            val slot = com.vivox.smarttidy.desktop.GridSlot(col, row)
+            val pt = grid.centerOf(slot)
+            return com.vivox.smarttidy.desktop.ScannedDesktopItem(
+                idKey = "${label}_${col}_$row",
+                rawLabel = label,
+                cleanLabel = label,
+                kind = kind,
+                category = cat,
+                bounds = com.vivox.smarttidy.desktop.ScreenBox(
+                    (pt.x - 100).toInt(),
+                    (pt.y - 100).toInt(),
+                    (pt.x + 100).toInt(),
+                    (pt.y + 100).toInt()
+                ),
+                visualCenterX = pt.x,
+                visualCenterY = pt.y,
+                slot = slot
+            )
+        }
+
+        // 1. Test In-Page Native Folder Merge Planning: 2 Finance apps + 1 lone Social app
+        val unionPay = mkItem("云闪付", com.vivox.smarttidy.desktop.LauncherItemKind.APP_ICON, DesktopFolderCategory.FINANCE_PAY, 1, 3)
+        val bestPay = mkItem("翼支付", com.vivox.smarttidy.desktop.LauncherItemKind.APP_ICON, DesktopFolderCategory.FINANCE_PAY, 2, 1)
+        val weibo = mkItem("微博", com.vivox.smarttidy.desktop.LauncherItemKind.APP_ICON, DesktopFolderCategory.SOCIAL_IM, 0, 4)
+
+        val mergePlan = com.vivox.smarttidy.desktop.DesktopGridPlanner.planNextInPageFolderMerge(
+            items = listOf(unionPay, bestPay, weibo),
+            knownFolderCategoriesBySlot = emptyMap(),
+            attemptedPairs = emptySet()
+        )
+        org.junit.Assert.assertNotNull(mergePlan)
+        assertEquals(DesktopFolderCategory.FINANCE_PAY, mergePlan!!.category)
+        assertTrue(mergePlan.createsNewFolder)
+        // Earliest reading-order Finance app (row 1 col 2: 翼支付) becomes anchor; 云闪付 (row 3 col 1) merges onto it!
+        assertEquals("翼支付", mergePlan.targetAnchor.cleanLabel)
+        assertEquals("云闪付", mergePlan.sourceItem.cleanLabel)
+
+        // 2. Test Sparse Page Compaction (simulating user's real Page 3/11 where Rows 0..2 are completely empty!)
+        val items = mutableListOf(
+            mkItem("文件夹", com.vivox.smarttidy.desktop.LauncherItemKind.NATIVE_FOLDER, null, 0, 3),
+            mkItem("云闪付", com.vivox.smarttidy.desktop.LauncherItemKind.APP_ICON, DesktopFolderCategory.FINANCE_PAY, 1, 3),
+            mkItem("微博", com.vivox.smarttidy.desktop.LauncherItemKind.APP_ICON, DesktopFolderCategory.SOCIAL_IM, 0, 4),
+            mkItem("文件夹", com.vivox.smarttidy.desktop.LauncherItemKind.NATIVE_FOLDER, null, 2, 4),
+            mkItem("文件夹", com.vivox.smarttidy.desktop.LauncherItemKind.NATIVE_FOLDER, null, 2, 5)
+        )
+
+        val attempted = HashSet<String>()
+        var steps = 0
+        while (steps < 20) {
+            val move = com.vivox.smarttidy.desktop.DesktopGridPlanner.planNextEmptySlotCompactionMove(
+                grid = grid,
+                items = items,
+                attemptedSlotMoves = attempted
+            ) ?: break
+            steps++
+            // Invariant: EVERY compaction move MUST target a strictly empty slot (0% accidental folder merge!)
+            assertFalse("Target slot must be strictly empty", items.any { it.slot == move.toEmptySlot })
+            val idx = items.indexOfFirst { it.slot == move.fromSlot }
+            val newPt = grid.centerOf(move.toEmptySlot)
+            items[idx] = items[idx].copy(
+                slot = move.toEmptySlot,
+                occupiedSlots = setOf(move.toEmptySlot),
+                visualCenterX = newPt.x,
+                visualCenterY = newPt.y
+            )
+        }
+
+        // Verify final layout: 3 Native Folders packed at (0,0), (1,0), (2,0), followed by 2 apps at (3,0), (0,1) — ZERO gaps!
+        val sortedFinal = items.sortedBy { it.slot }
+        assertEquals(
+            listOf(
+                com.vivox.smarttidy.desktop.GridSlot(0, 0),
+                com.vivox.smarttidy.desktop.GridSlot(1, 0),
+                com.vivox.smarttidy.desktop.GridSlot(2, 0),
+                com.vivox.smarttidy.desktop.GridSlot(3, 0),
+                com.vivox.smarttidy.desktop.GridSlot(0, 1)
+            ),
+            sortedFinal.map { it.slot }
+        )
+        assertTrue(sortedFinal.take(3).all { it.kind == com.vivox.smarttidy.desktop.LauncherItemKind.NATIVE_FOLDER })
+        assertTrue(sortedFinal.drop(3).all { it.kind == com.vivox.smarttidy.desktop.LauncherItemKind.APP_ICON })
+    }
+
     private fun makeDummyItem(
         path: String,
         name: String,

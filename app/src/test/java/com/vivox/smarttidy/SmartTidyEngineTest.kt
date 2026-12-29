@@ -1,5 +1,9 @@
 package com.vivox.smarttidy
 
+import com.vivox.smarttidy.dnd.AppPopupRule
+import com.vivox.smarttidy.dnd.FocusDndManager
+import com.vivox.smarttidy.engine.DesktopFolderCategory
+import com.vivox.smarttidy.engine.DesktopOrganizerEngine
 import com.vivox.smarttidy.engine.FileClassifier
 import com.vivox.smarttidy.engine.HashAndSimilarityEngine
 import com.vivox.smarttidy.engine.OfflineAiClassifier
@@ -215,6 +219,76 @@ class SmartTidyEngineTest {
         assertEquals(1, simGroups.size)
         assertEquals(8192, simGroups.first().keeper.width)
         assertEquals("mmexport111.jpg", simGroups.first().candidates.single().name)
+    }
+
+    @Test
+    fun `auto classifies desktop apps into 9 smart folders accurately`() {
+        assertEquals(
+            DesktopFolderCategory.SOCIAL_IM,
+            DesktopOrganizerEngine.classifyAppPackage("com.tencent.mm", "微信")
+        )
+        assertEquals(
+            DesktopFolderCategory.SOCIAL_IM,
+            DesktopOrganizerEngine.classifyAppPackage("com.tencent.mobileqq", "QQ")
+        )
+        assertEquals(
+            DesktopFolderCategory.FINANCE_PAY,
+            DesktopOrganizerEngine.classifyAppPackage("cmb.pb", "招商银行")
+        )
+        assertEquals(
+            DesktopFolderCategory.SHOPPING_LIFE,
+            DesktopOrganizerEngine.classifyAppPackage("com.taobao.taobao", "淘宝")
+        )
+        assertEquals(
+            DesktopFolderCategory.GAMES,
+            DesktopOrganizerEngine.classifyAppPackage("com.tencent.tmgp.sgame", "王者荣耀")
+        )
+        assertEquals(
+            DesktopFolderCategory.VIVO_SYSTEM_TOOLS,
+            DesktopOrganizerEngine.classifyAppPackage("com.vivo.gallery", "相册")
+        )
+    }
+
+    @Test
+    fun `distinguishes OriginOS App Clone from Main App and enforces independent DND popup rules`() {
+        // User 0 => Main App (本应用)
+        assertFalse(
+            FocusDndManager.detectIsCloneFromSignals(
+                uid = 10256,
+                sbnKey = "0|com.tencent.mm|1001|null|10256",
+                packageName = "com.tencent.mm"
+            )
+        )
+        // Vivo OriginOS User 999 => App Clone (应用分身 Ⅱ)
+        assertTrue(
+            FocusDndManager.detectIsCloneFromSignals(
+                uid = 99910256,
+                sbnKey = "999|com.tencent.mm|1001|null|99910256",
+                packageName = "com.tencent.mm"
+            )
+        )
+        // Android 15 Clone Profile User 10 => App Clone (应用分身 Ⅱ)
+        assertTrue(
+            FocusDndManager.detectIsCloneFromSignals(
+                uid = 1010258,
+                sbnKey = "10|com.tencent.mobileqq|2001|null|1010258",
+                packageName = "com.tencent.mobileqq"
+            )
+        )
+
+        // Scenario: WeChat ONLY allows Clone popup (blocks Main WeChat); QQ ONLY allows Main popup (blocks Clone QQ)
+        val rules = listOf(
+            AppPopupRule("com.tencent.mm", "微信", allowMainApp = false, allowCloneApp = true),
+            AppPopupRule("com.tencent.mobileqq", "QQ", allowMainApp = true, allowCloneApp = false)
+        )
+
+        assertFalse(FocusDndManager.shouldAllowPopup(rules, "com.tencent.mm", isClone = false))
+        assertTrue(FocusDndManager.shouldAllowPopup(rules, "com.tencent.mm", isClone = true))
+        assertTrue(FocusDndManager.shouldAllowPopup(rules, "com.tencent.mobileqq", isClone = false))
+        assertFalse(FocusDndManager.shouldAllowPopup(rules, "com.tencent.mobileqq", isClone = true))
+        // All other apps (e.g. Taobao, Douyin) strictly blocked!
+        assertFalse(FocusDndManager.shouldAllowPopup(rules, "com.taobao.taobao", isClone = false))
+        assertFalse(FocusDndManager.shouldAllowPopup(rules, "com.ss.android.ugc.aweme", isClone = false))
     }
 
     private fun makeDummyItem(

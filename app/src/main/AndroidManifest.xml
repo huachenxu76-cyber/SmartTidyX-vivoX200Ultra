@@ -19,6 +19,19 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="29" />
 
+    <!-- Desktop App Auto-Organizer Permissions (Local Package Enumeration, Pin Shortcut, Optional Declutter Uninstall) -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+    <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
+    <uses-permission android:name="com.android.launcher.permission.INSTALL_SHORTCUT" />
+
+    <!-- Clone-Aware Focus DND & Floating Top Message Popup Permissions (100% Local) -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
     <!-- Strictly strip INTERNET permission if merged by transitive libraries: 100% offline guarantee! -->
     <uses-permission
         android:name="android.permission.INTERNET"
@@ -35,7 +48,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SmartTidyX">
 
-        <!-- Main Organizer & AI Dashboard -->
+        <!-- Main Organizer, Desktop Manager & Advanced DND Console -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -43,6 +56,29 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Floating Smart Desktop Folder Popup (Launched from Pinned Desktop Folders & 4x2 Widget) -->
+        <activity
+            android:name=".DesktopFolderPopupActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:theme="@style/Theme.SmartTidyX.Translucent" />
+
+        <!-- Optional Zero-Clutter Categorized Home Launcher Mode (Opt-In: Disabled by Default) -->
+        <activity
+            android:name=".CleanLauncherActivity"
+            android:enabled="false"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:stateNotNeeded="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
 
@@ -76,7 +112,44 @@
             </intent-filter>
         </activity>
 
-        <!-- System DocumentsUI Sidebar Integration: Adds "智理 X · 智能分类库" directly into Android's native system file picker! -->
+        <!-- Clone-Aware Focus DND Notification Gatekeeper Service -->
+        <service
+            android:name=".dnd.FocusDndListenerService"
+            android:exported="true"
+            android:label="智理 X · 专属勿扰与分身弹窗引擎"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- OriginOS Control Center Quick Settings Tile ("专属勿扰") -->
+        <service
+            android:name=".dnd.FocusDndTileService"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/dnd_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- OriginOS 4x2 Smart Desktop Folder & Focus DND Widget -->
+        <receiver
+            android:name=".widget.SmartDesktopWidgetProvider"
+            android:exported="true"
+            android:label="智理 X · 桌面分类聚合舱">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.vivox.smarttidy.ACTION_TOGGLE_DND_FROM_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/smart_desktop_widget_info" />
+        </receiver>
+
+        <!-- System DocumentsUI Sidebar Integration -->
         <provider
             android:name=".provider.SmartTidyDocumentsProvider"
             android:authorities="${applicationId}.documents"

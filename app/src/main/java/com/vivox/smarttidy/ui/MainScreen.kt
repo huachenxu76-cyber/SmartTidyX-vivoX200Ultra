@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.FolderSpecial
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Lock
@@ -48,6 +50,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +97,7 @@ fun MainScreen(viewModel: MainViewModel) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var currentTab by rememberSaveable { mutableIntStateOf(0) }
+    var showPhotosInLibrary by rememberSaveable { mutableIntStateOf(0) }
 
     // Auto-refresh permission status whenever returning from OriginOS Settings
     DisposableEffect(lifecycleOwner) {
@@ -128,19 +132,25 @@ fun MainScreen(viewModel: MainViewModel) {
                         selected = currentTab == 1,
                         onClick = { currentTab = 1 },
                         icon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null) },
-                        label = { Text("智能相册") }
+                        label = { Text("相册文件") }
                     )
                     NavigationBarItem(
                         selected = currentTab == 2,
                         onClick = { currentTab = 2 },
-                        icon = { Icon(Icons.Filled.FolderSpecial, contentDescription = null) },
-                        label = { Text("净爽文件") }
+                        icon = { Icon(Icons.Filled.Apps, contentDescription = null) },
+                        label = { Text("桌面整理") }
                     )
                     NavigationBarItem(
                         selected = currentTab == 3,
                         onClick = { currentTab = 3 },
+                        icon = { Icon(Icons.Filled.DoNotDisturbOn, contentDescription = null) },
+                        label = { Text("专属勿扰") }
+                    )
+                    NavigationBarItem(
+                        selected = currentTab == 4,
+                        onClick = { currentTab = 4 },
                         icon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                        label = { Text("秒搜与历史") }
+                        label = { Text("秒搜设置") }
                     )
                 }
             }
@@ -175,23 +185,18 @@ fun MainScreen(viewModel: MainViewModel) {
                         onScanOnly = { viewModel.scanAndDiagnoseOnly() },
                         onOpenSimilarSheet = { viewModel.setShowSimilarSheet(true) },
                         onOpenCategory = { viewModel.selectCategoryDetail(it) },
+                        onJumpToTab = { currentTab = it },
                         onDismissBanner = { viewModel.dismissBanner() }
                     )
                     1 -> CategoryGridTab(
-                        title = "AI 用途智能相册",
-                        subtitle = "端侧离线中文 OCR + 二维码 + 图像识别自动归类，并在系统相册生成 01_身份证件 等置顶相册",
-                        categories = SmartCategory.entries.filter { it.isPhotoCategory },
+                        showingPhotos = showPhotosInLibrary == 0,
+                        onToggleMode = { showPhotosInLibrary = if (it) 0 else 1 },
                         allItems = state.items,
                         onSelectCategory = { viewModel.selectCategoryDetail(it) }
                     )
-                    2 -> CategoryGridTab(
-                        title = "全盘净爽文件库",
-                        subtitle = "自动收拢微信、QQ、浏览器下载与根目录散落杂项，上传附件一目了然",
-                        categories = SmartCategory.entries.filter { !it.isPhotoCategory },
-                        allItems = state.items,
-                        onSelectCategory = { viewModel.selectCategoryDetail(it) }
-                    )
-                    3 -> SearchAndHistoryTab(
+                    2 -> DesktopOrganizerTab()
+                    3 -> FocusDndTab()
+                    4 -> SearchAndHistoryTab(
                         state = state,
                         onQueryChange = { viewModel.updateSearchQuery(it) },
                         onTogglePrefix = { viewModel.updateAutoPrefixPref(it) },
@@ -224,6 +229,7 @@ private fun DashboardTab(
     onScanOnly: () -> Unit,
     onOpenSimilarSheet: () -> Unit,
     onOpenCategory: (SmartCategory) -> Unit,
+    onJumpToTab: (Int) -> Unit,
     onDismissBanner: () -> Unit
 ) {
     val grouped = remember(state.items) { state.items.groupBy { it.category } }
@@ -615,6 +621,49 @@ private fun DashboardTab(
             }
         }
 
+        // New Flagship Capabilities Quick Entry Row (Desktop Auto-Organizer + Clone-Aware Focus DND)
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onJumpToTab(2) }
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("📱 自动整理桌面", fontWeight = FontWeight.ExtraBold)
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "全机应用归入 9 大智能夹，一键推送 vivo 桌面组件",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable { onJumpToTab(3) }
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Text("🌙 专属分身勿扰", fontWeight = FontWeight.ExtraBold)
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = "屏蔽一切杂音，仅放行你选的微信/QQ主号或分身弹窗",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+
         // Quick Upload / High-Frequency Categories Shortcut Section!
         item {
             Text(
@@ -725,13 +774,15 @@ private fun QuickCategoryRowCard(
 
 @Composable
 private fun CategoryGridTab(
-    title: String,
-    subtitle: String,
-    categories: List<SmartCategory>,
+    showingPhotos: Boolean,
+    onToggleMode: (Boolean) -> Unit,
     allItems: List<ScannedItem>,
     onSelectCategory: (SmartCategory) -> Unit
 ) {
     val grouped = remember(allItems) { allItems.groupBy { it.category } }
+    val categories = remember(showingPhotos) {
+        SmartCategory.entries.filter { it.isPhotoCategory == showingPhotos }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -742,17 +793,33 @@ private fun CategoryGridTab(
     ) {
         item {
             Text(
-                text = title,
+                text = if (showingPhotos) "🖼️ AI 用途智能相册" else "📁 全盘净爽文件库",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold
             )
             Spacer(modifier = Modifier.height(4.dp))
             Text(
-                text = subtitle,
+                text = if (showingPhotos) {
+                    "端侧离线中文 OCR + 二维码 + 视觉识别归类，并在系统相册生成 01_身份证件 等置顶相册"
+                } else {
+                    "自动收拢微信、QQ、浏览器下载与根目录散落杂项，上传附件一目了然"
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = showingPhotos,
+                    onClick = { onToggleMode(true) },
+                    label = { Text("🖼️ 智能相册 (7类)") }
+                )
+                FilterChip(
+                    selected = !showingPhotos,
+                    onClick = { onToggleMode(false) },
+                    label = { Text("📁 净爽文件 (8类)") }
+                )
+            }
         }
 
         items(categories, key = { it.name }) { cat ->

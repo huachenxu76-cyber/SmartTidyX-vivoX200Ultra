@@ -13,8 +13,8 @@ android {
         applicationId = "com.vivox.smarttidy"
         minSdk = 29
         targetSdk = 35
-        versionCode = 100
-        versionName = "1.0.0-vivoX200Ultra"
+        versionCode = 200
+        versionName = "2.0.0-vivoX200Ultra"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

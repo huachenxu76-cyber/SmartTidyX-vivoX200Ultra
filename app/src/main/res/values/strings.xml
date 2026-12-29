@@ -3,4 +3,6 @@
     <string name="picker_label">智理 X · 秒传选择</string>
     <string name="provider_root_title">智理 X · 智能分类库</string>
     <string name="provider_root_summary">身份证件 · 发票票据 · 合同PDF · 支持搜图片文字</string>
+    <string name="widget_desc">智理桌面聚合舱 · 6大智能分类文件夹与专属勿扰一键开关</string>
+    <string name="dnd_tile_label">专属勿扰</string>
 </resources>

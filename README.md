@@ -1,6 +1,16 @@
-# ⚡ 智理 X (`SmartTidy X` v2.0) — vivo X200 Ultra 专享离线 AI 文件、桌面与分身级勿扰全能管家
+<div align="center">
 
-专为 **vivo X200 Ultra (OriginOS 5 / Android 15 · 骁龙 8 至尊版 `arm64-v8a`)** 深度定制的一键全盘文件与身份证相册整理、手机桌面自动归拢、以及精确到「本应用 vs 应用分身」的高级专属勿扰原生 Android 应用。
+# ⚡ 智理 X (`SmartTidy X` v2.0) — 零联网权限端侧 AI 文件、相册与分身级勿扰全能管家
+
+[![Platform](https://img.shields.io/badge/Android-14%20%7C%2015%2B%20(arm64--v8a)-3DDC84.svg?logo=android&logoColor=white)](./README.md)
+[![Language](https://img.shields.io/badge/Kotlin-Native-7F52FF.svg?logo=kotlin&logoColor=white)](./build.gradle.kts)
+[![Privacy](https://img.shields.io/badge/联网权限-0_(100%25_物理离线)-10b981.svg)](./app)
+
+[简体中文](./README.md) · [English](./README.en.md)
+
+</div>
+
+专为 **Android 14/15+ (`arm64-v8a`) 及 vivo X200 Ultra (OriginOS 5 · 骁龙 8 至尊版)** 深度定制的一键全盘文件与身份证相册整理、手机桌面自动归拢、以及精确到「本应用 vs 应用分身」的高级专属勿扰原生 Android 应用。
 
 ## ✨ 核心特性 (v2.0 全面升级)
 
